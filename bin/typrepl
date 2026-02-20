@@ -1,0 +1,1064 @@
+#!/bin/bash
+# Typst REPL v9 - Final polish with setup wizard, auto-updates, and polish
+
+set -e
+
+VERSION="9.0.0"
+CONFIG_DIR="$HOME/.config/typrepl"
+TMPDIR=$(mktemp -d)
+DOC="$TMPDIR/repl.typ"
+PDF="$TMPDIR/repl.pdf"
+TXT="$TMPDIR/repl.txt"
+MARKER="$TMPDIR/.marker"
+UNDO_STACK="$TMPDIR/undo_stack"
+REDO_STACK="$TMPDIR/redo_stack"
+STATE_FILE="$CONFIG_DIR/state.json"
+
+# Directories
+HISTORY_DIR="$CONFIG_DIR/history"
+SNIPPETS_DIR="$CONFIG_DIR/snippets"
+PLUGINS_DIR="$CONFIG_DIR/plugins"
+THEMES_DIR="$CONFIG_DIR/themes"
+MACROS_DIR="$CONFIG_DIR/macros"
+PROJECTS_DIR="$CONFIG_DIR/projects"
+SESSIONS_DIR="$CONFIG_DIR/sessions"
+PREAMBLES_DIR="$CONFIG_DIR/preambles"
+CACHE_DIR="$CONFIG_DIR/cache"
+TEMPLATES_DIR="$CONFIG_DIR/templates"
+
+mkdir -p "$HISTORY_DIR" "$SNIPPETS_DIR" "$PLUGINS_DIR" "$THEMES_DIR" \
+         "$MACROS_DIR" "$PROJECTS_DIR" "$SESSIONS_DIR" "$PREAMBLES_DIR" \
+         "$CACHE_DIR" "$TEMPLATES_DIR"
+
+# State
+THEME="default"
+CURRENT_PROJECT=""
+AUTOSAVE_FILE=""
+WATCH_PID=""
+SERVER_PID=""
+VIEWER_PID=""
+MODE="pdf"
+MULTI_MODE=false
+MULTI_BUFFER=""
+LAST_ERROR=""
+LAST_COMPILE_TIME=0
+DRAFT_MODE=false
+MODIFIED=false
+CURRENT_LINE=1
+CLIPBOARD_DATA=""
+COMPLETIONS=()
+HISTFILE="$CONFIG_DIR/history.txt"
+HISTSIZE=1000
+
+# Enable history
+[ -f "$HISTFILE" ] && history -r "$HISTFILE"
+
+cleanup() {
+    # Save history
+    history -w "$HISTFILE" 2>/dev/null || true
+    
+    # Save state
+    save_state
+    
+    [ -n "$VIEWER_PID" ] && kill "$VIEWER_PID" 2>/dev/null || true
+    [ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null || true
+    [ -n "$SERVER_PID" ] && kill "$SERVER_PID" 2>/dev/null || true
+    rm -rf "$TMPDIR"
+}
+trap cleanup EXIT
+
+# State persistence
+save_state() {
+    cat > "$STATE_FILE" << EOF
+{
+  "project": "$CURRENT_PROJECT",
+  "line": $CURRENT_LINE,
+  "mode": "$MODE",
+  "theme": "$THEME"
+}
+EOF
+}
+
+load_state() {
+    [ -f "$STATE_FILE" ] || return
+    
+    local project=$(grep -oP '(?<="project": ")[^"]+' "$STATE_FILE" 2>/dev/null || true)
+    local line=$(grep -oP '(?<="line": )\d+' "$STATE_FILE" 2>/dev/null || true)
+    local mode=$(grep -oP '(?<="mode": ")[^"]+' "$STATE_FILE" 2>/dev/null || true)
+    local theme=$(grep -oP '(?<="theme": ")[^"]+' "$STATE_FILE" 2>/dev/null || true)
+    
+    [ -n "$theme" ] && THEME="$theme"
+    [ -n "$mode" ] && MODE="$mode"
+    [ -n "$line" ] && CURRENT_LINE=$line
+    
+    # Open last project if valid (don't exit on failure)
+    if [ -n "$project" ] && [ "$project" != "null" ] && [ -d "$PROJECTS_DIR/$project" ]; then
+        project_open "$project" quiet || true
+    fi
+}
+
+# Theme colors
+declare -A THEME_COLORS
+THEME_COLORS[default]="\033[0m"
+THEME_COLORS[success]="\033[32m"
+THEME_COLORS[error]="\033[31m"
+THEME_COLORS[info]="\033[36m"
+THEME_COLORS[warn]="\033[33m"
+THEME_COLORS[bold]="\033[1m"
+THEME_COLORS[dim]="\033[2m"
+THEME_COLORS[prompt]="\033[35m"
+THEME_COLORS[highlight]="\033[7;33m"
+THEME_COLORS[line]="\033[90m"
+
+load_theme() {
+    [ -f "$THEMES_DIR/$1.sh" ] && source "$THEMES_DIR/$1.sh" && THEME="$1"
+}
+
+c() { printf "${THEME_COLORS[$1]:-\033[0m}"; }
+cecho() { printf "${THEME_COLORS[$1]:-\033[0m}%b\033[0m\n" "$2"; }
+
+# Viewer detection
+detect_viewer() {
+    for v in zathura evince mupdf xdg-open; do
+        command -v "$v" &>/dev/null && echo "$v" && return
+    done
+    echo "none"
+}
+VIEWER=$(detect_viewer)
+
+# Check dependencies
+check_deps() {
+    local missing=()
+    
+    command -v typst &>/dev/null || missing+=("typst")
+    
+    if [ ${#missing[@]} -gt 0 ]; then
+        cecho error "Missing required dependencies: ${missing[*]}"
+        echo ""
+        echo "Install with:"
+        echo "  pacman -S typst"
+        exit 1
+    fi
+}
+
+# Setup wizard
+run_setup() {
+    echo ""
+    cecho bold "═══════════════════════════════════════════════════════════════"
+    echo    "              Typst REPL First-Time Setup"
+    cecho bold "═══════════════════════════════════════════════════════════════"
+    echo ""
+    
+    # Create default snippets
+    cecho info "Creating default snippets..."
+    cat > "$SNIPPETS_DIR/header.typ" << 'EOF'
+= Title
+
+Author | Date
+EOF
+    
+    cat > "$SNIPPETS_DIR/abstract.typ" << 'EOF'
+#abstract[
+  Your abstract here.
+]
+EOF
+    
+    cat > "$SNIPPETS_DIR/columns.typ" << 'EOF'
+#columns(2)[
+  Left column.
+][
+  Right column.
+]
+EOF
+    
+    # Create default theme
+    cecho info "Creating default theme..."
+    cat > "$THEMES_DIR/dark.sh" << 'EOF'
+THEME_COLORS[success]="\033[38;5;82m"
+THEME_COLORS[error]="\033[38;5;203m"
+THEME_COLORS[info]="\033[38;5;117m"
+THEME_COLORS[warn]="\033[38;5;215m"
+THEME_COLORS[prompt]="\033[38;5;183m"
+THEME_COLORS[line]="\033[38;5;242m"
+EOF
+    
+    # Create sample project
+    cecho info "Creating sample project..."
+    mkdir -p "$PROJECTS_DIR/sample/assets"
+    cat > "$PROJECTS_DIR/sample/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 1in)
+#set text(font: "Libertinus Serif", size: 11pt)
+#set par(justify: true)
+
+= Welcome to Typst REPL
+
+This is a sample document to get you started.
+
+== Features
+
+- *Fast compilation* - Typst compiles instantly
+- _Clean syntax_ - Easy to learn and use
+- `Code blocks` - Syntax highlighting built-in
+
+== Math
+
+$ sum_(i=1)^n i = n(n+1)/2 $
+
+== Next Steps
+
+1. Try editing this document
+2. Use `:snips` to see available snippets
+3. Use `:help` for all commands
+
+Have fun writing!
+EOF
+    
+    cat > "$PROJECTS_DIR/sample/project.yaml" << EOF
+name: sample
+created: $(date -Iseconds)
+description: Sample project to get started
+EOF
+    
+    # Create README
+    cecho info "Creating documentation..."
+    cat > "$CONFIG_DIR/README.md" << 'EOF'
+# Typst REPL Configuration
+
+This directory contains your Typst REPL configuration.
+
+## Structure
+
+- `projects/` - Your Typst projects
+- `snippets/` - Reusable code snippets
+- `plugins/` - Custom plugins
+- `themes/` - Color themes
+- `sessions/` - Saved sessions
+- `history/` - Version snapshots
+
+## Quick Start
+
+```bash
+typrepl
+```
+
+Then:
+```
+:open sample      # Open sample project
+:help             # Show commands
+:tutorial         # Quick tutorial
+```
+
+## Customization
+
+### Snippets
+Add `.typ` files to `snippets/`:
+```bash
+echo '$ E = m c^2 $' > snippets/emc.typ
+```
+
+Use with `:snip emc`
+
+### Plugins
+Add `.sh` files to `plugins/`:
+```bash
+cat > plugins/myplugin.sh << 'PLUGIN
+#!/bin/bash
+_typrepl_mycommand() {
+    echo "Hello from my plugin!"
+}
+PLUGIN
+```
+
+Use with `:plugin myplugin` then `:mycommand`
+
+### Themes
+Add `.sh` files to `themes/`:
+```bash
+cat > themes/mytheme.sh << 'THEME
+THEME_COLORS[success]="\033[38;5;82m"
+THEME_COLORS[error]="\033[38;5;203m"
+THEME
+```
+
+Use with `:theme mytheme`
+EOF
+    
+    echo ""
+    cecho success "✓ Setup complete!"
+    echo ""
+    echo "Your config is in: $CONFIG_DIR"
+    echo "Sample project: :open sample"
+    echo ""
+}
+
+# Update check
+check_update() {
+    local current_version="$VERSION"
+    local script_path=$(readlink -f "$0" 2>/dev/null || echo "$0")
+    
+    # Simple version check - could be enhanced to check GitHub, etc.
+    cecho info "Current version: v$VERSION"
+    echo "Script location: $script_path"
+    echo ""
+    echo "To update: download latest from source"
+}
+
+# Document operations
+load_doc_lines() {
+    mapfile -t DOC_LINES < "$DOC"
+    DOC_LINE_COUNT=${#DOC_LINES[@]}
+}
+
+save_doc_lines() {
+    printf '%s\n' "${DOC_LINES[@]}" > "$DOC"
+    MODIFIED=true
+}
+
+show_context() {
+    load_doc_lines
+    
+    local start=$((CURRENT_LINE - 3))
+    local end=$((CURRENT_LINE + 3))
+    [ $start -lt 1 ] && start=1
+    [ $end -gt $DOC_LINE_COUNT ] && end=$DOC_LINE_COUNT
+    
+    echo ""
+    for i in $(seq $start $end); do
+        local prefix="  "
+        [ $i -eq $CURRENT_LINE ] && prefix="→ "
+        
+        local line="${DOC_LINES[$((i-1))]}"
+        
+        if $SHOW_LINE_NUMS; then
+            printf "$(c line)%3d$(c default) %s%s\n" "$i" "$prefix" "$line"
+        else
+            printf "%s%s\n" "$prefix" "$line"
+        fi
+    done
+    echo ""
+}
+
+# Project management
+project_create() {
+    local name="$1"
+    local dir="$PROJECTS_DIR/$name"
+    [ -d "$dir" ] && { echo "Project exists: $name"; return 1; }
+    
+    mkdir -p "$dir/assets"
+    echo "# $name" > "$dir/main.typ"
+    echo "name: $name\ncreated: $(date -Iseconds)" > "$dir/project.yaml"
+    
+    echo "Created: $name"
+}
+
+project_open() {
+    local name="$1"
+    local quiet="$2"
+    local dir="$PROJECTS_DIR/$name"
+    
+    [ ! -d "$dir" ] && dir=$(ls -d "$PROJECTS_DIR"/${name}* 2>/dev/null | head -1)
+    [ ! -d "$dir" ] && { echo "Not found: $name"; return 1; }
+    
+    CURRENT_PROJECT=$(basename "$dir")
+    AUTOSAVE_FILE="$dir/main.typ"
+    
+    [ -f "$dir/main.typ" ] && cat "$dir/main.typ" > "$DOC"
+    
+    # Copy supporting files (refs.bib, images, etc.)
+    [ -f "$dir/refs.bib" ] && cp "$dir/refs.bib" "$TMPDIR/"
+    [ -d "$dir/assets" ] && cp -r "$dir/assets" "$TMPDIR/" 2>/dev/null || true
+    
+    load_doc_lines
+    CURRENT_LINE=1
+    
+    [ "$quiet" != "quiet" ] && { echo "Opened: $CURRENT_PROJECT"; compile; }
+}
+
+project_close() {
+    [ -n "$CURRENT_PROJECT" ] && cp "$DOC" "$AUTOSAVE_FILE"
+    CURRENT_PROJECT=""
+    AUTOSAVE_FILE=""
+    MODIFIED=false
+    echo "Closed"
+}
+
+project_list() {
+    echo "Projects:"
+    printf "%-20s %8s  %-10s\n" "NAME" "WORDS" "MODIFIED"
+    echo "────────────────────────────────────────────"
+    for dir in "$PROJECTS_DIR"/*; do
+        [ -d "$dir" ] || continue
+        local name=$(basename "$dir")
+        local modified=$(stat -c %y "$dir/main.typ" 2>/dev/null | cut -dT -f1 || echo "-")
+        local words=$(wc -w < "$dir/main.typ" 2>/dev/null || echo "0")
+        [ "$name" = "$CURRENT_PROJECT" ] && name="* $name" || name="  $name"
+        printf "%-20s %8s  %s\n" "$name" "$words" "$modified"
+    done
+}
+
+# Git
+git_cmd() {
+    local dir="$PROJECTS_DIR/$CURRENT_PROJECT"
+    [ ! -d "$dir" ] && { echo "No project open"; return 1; }
+    cd "$dir"
+    
+    case "$1" in
+        init) [ -d ".git" ] || { git init && git add . && git commit -m "Initial"; } ;;
+        commit) git add -A && git commit -m "${2:-Update}" ;;
+        log) git log --oneline -15 ;;
+        diff) git diff --color=always | head -50 ;;
+        restore) git restore "${2:-main.typ}"; cat "$dir/main.typ" > "$DOC"; compile ;;
+        status) git status -s ;;
+        *) echo "Git: init | commit | log | diff | restore | status" ;;
+    esac
+}
+
+# Bibliography
+bib_cmd() {
+    local dir="$PROJECTS_DIR/$CURRENT_PROJECT"
+    local bib="$dir/refs.bib"
+    
+    case "$1" in
+        add)
+            mkdir -p "$dir"
+            local entry="$2"
+            if [[ "$entry" =~ ^10\. ]]; then
+                curl -sL "https://doi.org/$entry" -H "Accept: application/x-bibtex" >> "$bib" 2>/dev/null
+                echo "" >> "$bib"
+                echo "Added DOI"
+            elif [[ "$entry" =~ ^https?:// ]]; then
+                echo "@online{$(cksum <<< "$entry" | cut -d' ' -f1), url = {$entry}}" >> "$bib"
+                echo "Added URL"
+            else
+                echo "$entry" >> "$bib"
+                echo "Added entry"
+            fi
+            ;;
+        list) [ -f "$bib" ] && grep -E "^@" "$bib" | sed 's/@[a-z]*{//;s/,$//' | nl || echo "No bibliography" ;;
+        search) [ -f "$bib" ] && grep -i -B2 -A8 "$2" "$bib" || echo "Not found" ;;
+        *) echo "Bib: add | list | search" ;;
+    esac
+}
+
+# Compile
+compile() {
+    local start=$(date +%s%N)
+    local extra_args=""
+    [ "$DRAFT_MODE" = true ] && extra_args="--features draft"
+    
+    if typst compile $extra_args "$DOC" "$PDF" 2>"$TMPDIR/error.log"; then
+        local end=$(date +%s%N)
+        LAST_COMPILE_TIME=$(( (end - start) / 1000000 ))
+        
+        local pages=0 words=0
+        if command -v pdftotext &>/dev/null; then
+            pdftotext "$PDF" "$TXT" 2>/dev/null
+            pages=$(pdfinfo "$PDF" 2>/dev/null | grep "Pages:" | awk '{print $2}' || echo "1")
+            words=$(wc -w < "$TXT" 2>/dev/null || echo "0")
+        fi
+        
+        local indicator=""
+        [ "$DRAFT_MODE" = true ] && indicator="[D] "
+        
+        if [ "$MODE" = "text" ]; then
+            cecho success "✓ ${indicator}${LAST_COMPILE_TIME}ms | ${pages}p | ${words}w"
+            cat "$TXT"
+        else
+            cecho success "✓ ${indicator}${LAST_COMPILE_TIME}ms | ${pages}p | ${words}w"
+            [ -z "$VIEWER_PID" ] && open_viewer
+        fi
+        
+        [ -n "$AUTOSAVE_FILE" ] && cp "$DOC" "$AUTOSAVE_FILE"
+        LAST_ERROR=""
+        MODIFIED=false
+        return 0
+    else
+        cecho error "✗ Error:"
+        cat "$TMPDIR/error.log" | sed 's/^/  /'
+        LAST_ERROR=$(cat "$TMPDIR/error.log")
+        return 1
+    fi
+}
+
+check() {
+    typst compile "$DOC" /dev/null 2>"$TMPDIR/error.log" && cecho success "✓ OK" || {
+        cecho error "✗ Error:"
+        cat "$TMPDIR/error.log"
+    }
+}
+
+format() {
+    command -v typstyle &>/dev/null && { typstyle -i "$DOC"; cecho success "Formatted"; } || cecho warn "Install typstyle"
+}
+
+analyze() {
+    [ ! -s "$TXT" ] && pdftotext "$PDF" "$TXT" 2>/dev/null
+    
+    echo "Document Analysis"
+    echo "══════════════════════════════════════"
+    echo "Lines:     $(wc -l < "$DOC")"
+    echo "Words:     $(wc -w < "$TXT")"
+    echo "Chars:     $(wc -c < "$TXT")"
+    echo "Sections:  $(grep -c '^= ' "$DOC" 2>/dev/null || echo "0")"
+    echo "Compile:   ${LAST_COMPILE_TIME}ms"
+    
+    # Reading time
+    local words=$(wc -w < "$TXT")
+    local mins=$((words / 200))
+    [ $mins -lt 1 ] && mins=1
+    echo "Read time: ~${mins} min"
+}
+
+# Show document
+show_doc() {
+    command -v bat &>/dev/null && bat --language=typst -n "$DOC" || cat -n "$DOC"
+}
+
+# Viewer
+open_viewer() {
+    [ -n "$VIEWER_PID" ] && kill "$VIEWER_PID" 2>/dev/null
+    case "$VIEWER" in
+        zathura) zathura "$PDF" &>/dev/null & ;;
+        evince) evince "$PDF" &>/dev/null & ;;
+        mupdf) mupdf "$PDF" &>/dev/null & ;;
+        xdg-open) xdg-open "$PDF" &>/dev/null & ;;
+    esac
+    VIEWER_PID=$!
+}
+
+# Server
+start_server() {
+    [ -n "$SERVER_PID" ] && { echo "Server running"; return; }
+    
+    cat > "$TMPDIR/index.html" << 'HTML'
+<!DOCTYPE html>
+<html><head><title>Typst Live</title>
+<style>body{margin:0;background:#1e1e2e}embed{width:100%;height:100vh}</style></head>
+<body><embed src="repl.pdf"></body>
+<script>setInterval(()=>fetch('repl.pdf',{method:'HEAD'}).then(()=>location.reload()),1000)</script>
+</html>
+HTML
+    
+    cd "$TMPDIR"
+    python3 -m http.server 8765 &>/dev/null &
+    SERVER_PID=$!
+    cecho info "Live: http://localhost:8765"
+    xdg-open "http://localhost:8765" &>/dev/null
+}
+
+stop_server() {
+    [ -n "$SERVER_PID" ] && { kill "$SERVER_PID"; SERVER_PID=""; echo "Stopped"; } || echo "Not running"
+}
+
+# Snapshots
+snap_save() {
+    local name="${1:-snap}"
+    local ts=$(date +%Y%m%d_%H%M%S)
+    local dir="$HISTORY_DIR/${name}_$ts"
+    
+    mkdir -p "$dir"
+    cp "$DOC" "$dir/document.typ"
+    cp "$PDF" "$dir/document.pdf" 2>/dev/null || true
+    
+    echo "Saved: ${name}_$ts"
+}
+
+snap_list() {
+    echo "Snapshots:"
+    ls -dt "$HISTORY_DIR"/* 2>/dev/null | head -15 | while read dir; do
+        [ -d "$dir" ] && printf "  %s\n" "$(basename $dir)"
+    done
+}
+
+snap_restore() {
+    local name="$1"
+    local dir="$HISTORY_DIR/$name"
+    [ ! -d "$dir" ] && dir=$(ls -dt "$HISTORY_DIR"/${name}* 2>/dev/null | head -1)
+    [ ! -d "$dir" ] && { echo "Not found"; return 1; }
+    
+    cp "$dir/document.typ" "$DOC"
+    echo "Restored: $(basename $dir)"
+    compile
+}
+
+# Templates
+load_template() {
+    local name="$1"
+    
+    case "$name" in
+        empty) echo "" > "$DOC" ;;
+        paper)
+            cat > "$DOC" << 'T'
+#set page(paper: "a4", margin: 1in)
+#set text(font: "Libertinus Serif", size: 11pt)
+#set par(justify: true)
+
+= Title
+
+Author | Date
+
+== Introduction
+
+Content.
+T
+            ;;
+        thesis)
+            cat > "$DOC" << 'T'
+#set page(paper: "a4", margin: 1.5in)
+#set text(font: "Libertinus Serif", size: 11pt)
+#set heading(numbering: "1.1")
+
+#align(center)[
+  #text(size: 24pt, weight: "bold")[Thesis Title]
+  #v(1cm)
+  Author | University | Date
+]
+
+#pagebreak()
+#outline()
+#pagebreak()
+
+= Chapter 1
+
+Content.
+T
+            ;;
+        letter)
+            cat > "$DOC" << 'T'
+#set page(paper: "a4", margin: 1in)
+#set text(font: "Libertinus Serif", size: 12pt)
+
+#align(right)[
+  *Your Name*\
+  Address
+]
+
+#v(1cm)
+
+Dear Recipient,
+
+Content here.
+
+Sincerely,
+
+Your Name
+T
+            ;;
+        slides)
+            cat > "$DOC" << 'T'
+#set page(paper: "presentation-16-9")
+#set text(size: 24pt)
+
+#align(center)[
+  #text(size: 36pt, weight: "bold")[Title]
+  #v(1cm)
+  Author | Date
+]
+
+#pagebreak()
+
+= Slide 1
+
+- Point 1
+- Point 2
+T
+            ;;
+        *)
+            echo "Templates: empty paper thesis letter slides"
+            return 1
+            ;;
+    esac
+    echo "Loaded: $name"
+    load_doc_lines
+}
+
+# Snippets
+get_snippet() {
+    local name="$1"
+    local -A snips
+    snips[math]='$ x $'
+    snips[eq]='$ x = y $'
+    snips[sum]='$ sum_(i=1)^n a_i $'
+    snips[int]='$ integral_a^b f(x) dif x $'
+    snips[fig]='#figure(image("file.png"), caption: [])'
+    snips[tbl]='#table(columns: 2, [A], [B])'
+    snips[list]='- Item'
+    snips[toc]='#outline()'
+    snips[bib]='#bibliography("refs.bib")'
+    snips[page]='#pagebreak()'
+    snips[header]='#set page(header: [Header])'
+    snips[footer]='#set page(footer: counter(page))'
+    snips[columns]='#set page(columns: 2)'
+    
+    if [ -n "${snips[$name]}" ]; then
+        echo "${snips[$name]}"
+    elif [ -f "$SNIPPETS_DIR/$name.typ" ]; then
+        cat "$SNIPPETS_DIR/$name.typ"
+    else
+        return 1
+    fi
+}
+
+list_snippets() {
+    echo "Built-in: math eq sum int fig tbl list toc bib page header footer columns"
+    if ls "$SNIPPETS_DIR"/*.typ 1>/dev/null 2>&1; then
+        echo ""
+        echo "Custom:"
+        ls -1 "$SNIPPETS_DIR"/*.typ | xargs -n1 basename | sed 's/.typ$//'
+    fi
+}
+
+# Multi-line
+handle_multi() {
+    if [ "$line" = ":end" ]; then
+        MULTI_MODE=false
+        echo "$MULTI_BUFFER" >> "$DOC"
+        echo "Added $(echo "$MULTI_BUFFER" | grep -c .) lines"
+        MULTI_BUFFER=""
+        compile
+    elif [ "$line" = ":cancel" ]; then
+        MULTI_MODE=false
+        MULTI_BUFFER=""
+        echo "Cancelled"
+    else
+        MULTI_BUFFER="${MULTI_BUFFER}${line}"$'\n'
+        printf "... (:end)\r"
+    fi
+}
+
+# Session
+session_save() {
+    local name="${1:-session_$(date +%H%M%S)}"
+    local dir="$SESSIONS_DIR/$name"
+    
+    mkdir -p "$dir"
+    cp "$DOC" "$dir/document.typ"
+    echo "{\"project\":\"$CURRENT_PROJECT\",\"line\":$CURRENT_LINE}" > "$dir/session.json"
+    
+    echo "Session saved: $name"
+}
+
+session_load() {
+    local name="$1"
+    local dir="$SESSIONS_DIR/$name"
+    
+    [ ! -d "$dir" ] && dir=$(ls -d "$SESSIONS_DIR"/${name}* 2>/dev/null | head -1)
+    [ ! -d "$dir" ] && { echo "Not found"; return 1; }
+    
+    [ -f "$dir/document.typ" ] && cat "$dir/document.typ" > "$DOC"
+    
+    local project=$(grep -oP '(?<="project":")[^"]+' "$dir/session.json" 2>/dev/null)
+    [ -n "$project" ] && [ "$project" != "null" ] && project_open "$project" quiet
+    
+    echo "Session loaded: $(basename $dir)"
+    compile
+}
+
+session_list() {
+    echo "Sessions:"
+    ls -dt "$SESSIONS_DIR"/* 2>/dev/null | head -10 | while read dir; do
+        [ -d "$dir" ] && printf "  %s\n" "$(basename $dir)"
+    done
+}
+
+# AI helpers
+ai_config() {
+    local ai_file="$CONFIG_DIR/ai.conf"
+    cat > "$ai_file" << 'EOF'
+# AI Configuration
+# Uncomment and configure one provider:
+
+# OpenAI
+# PROVIDER=openai
+# API_KEY=sk-your-key-here
+# MODEL=gpt-4
+# BASE_URL=https://api.openai.com/v1
+
+# Ollama (local)
+# PROVIDER=ollama
+# MODEL=llama2
+# BASE_URL=http://localhost:11434
+
+# Anthropic
+# PROVIDER=anthropic
+# API_KEY=sk-ant-...
+# MODEL=claude-3-opus-20240229
+EOF
+    echo "Created: $ai_file"
+    echo "Edit to configure your AI provider"
+}
+
+# Prompt
+prompt() {
+    local p="typ"
+    [ "$MODE" != "pdf" ] && p+="[$MODE]"
+    [ -n "$CURRENT_PROJECT" ] && p+=":$CURRENT_PROJECT"
+    [ "$MULTI_MODE" = true ] && p+="[M]"
+    [ -n "$AUTOSAVE_FILE" ] && p+="[S]"
+    [ -n "$SERVER_PID" ] && p+="[L]"
+    [ "$DRAFT_MODE" = true ] && p+="[D]"
+    [ "$MODIFIED" = true ] && p+="*"
+    printf "$(c prompt)%s>$(c default) " "$p"
+}
+
+# Command completion
+_typrepl_complete() {
+    local cur="${COMP_WORDS[COMP_CWORD]}"
+    local commands=":help :quit :tutorial :projects :new :open :close :show :clear :check :compile :format :analyze :template :snip :snips :snipsave :snap :snapshots :restore :session :git :bib :export :text :pdf :draft :server :unserver :multi :save :load :autosave :theme :plugin :setup :update :version :reset :goto :section :sections :context :find :replace :undo :redo :yank :put :ai"
+    
+    COMPREPLY=($(compgen -W "$commands" -- "$cur"))
+}
+
+# Main
+check_deps
+
+# Handle CLI args
+case "${1:-}" in
+    --version|-v) echo "Typst REPL v$VERSION"; exit 0 ;;
+    --help|-h)
+        echo "Typst REPL v$VERSION - Interactive Typst authoring"
+        echo ""
+        echo "Usage: typrepl [command] [args...]"
+        echo ""
+        echo "Commands:"
+        echo "  typrepl                    Start interactive REPL"
+        echo "  typrepl <project>          Open project in REPL"
+        echo "  typrepl open <project>     Open project in REPL"
+        echo "  typrepl new <name>         Create project and open"
+        echo "  typrepl list               List all projects"
+        echo ""
+        echo "Options:"
+        echo "  -h, --help     Show this help"
+        echo "  -v, --version  Show version"
+        echo "  --setup        Run setup wizard"
+        exit 0
+        ;;
+    --setup) run_setup; exit 0 ;;
+    open)
+        # typrepl open <project>
+        if [ -n "${2:-}" ]; then
+            if [ -d "$PROJECTS_DIR/$2" ]; then
+                CLI_PROJECT="$2"
+            else
+                echo "Project not found: $2"
+                echo "Available: $(ls -1 $PROJECTS_DIR 2>/dev/null | tr '\n' ' ')"
+                exit 1
+            fi
+        else
+            echo "Usage: typrepl open <project>"
+            exit 1
+        fi
+        ;;
+    new)
+        # typrepl new <name>
+        if [ -n "${2:-}" ]; then
+            project_create "$2"
+            CLI_PROJECT="$2"
+        else
+            echo "Usage: typrepl new <project>"
+            exit 1
+        fi
+        ;;
+    list|ls|projects)
+        # typrepl list
+        echo "Projects:"
+        for dir in "$PROJECTS_DIR"/*; do
+            [ -d "$dir" ] || continue
+            name=$(basename "$dir")
+            words=$(wc -w < "$dir/main.typ" 2>/dev/null || echo "0")
+            printf "  %-20s %s words\n" "$name" "$words"
+        done
+        exit 0
+        ;;
+esac
+
+# Check first run
+[ ! -f "$CONFIG_DIR/README.md" ] && run_setup
+
+# Initialize
+echo "" > "$DOC"
+load_doc_lines
+
+# Restore previous state
+load_state
+
+# Open project from CLI arg (supports both `typrepl project` and `typrepl open project`)
+if [ -n "${CLI_PROJECT:-}" ]; then
+    project_open "$CLI_PROJECT"
+elif [ -n "${1:-}" ] && [ -d "$PROJECTS_DIR/$1" ]; then
+    project_open "$1"
+fi
+
+cecho bold "╔═══════════════════════════════════════════════════════════════╗"
+echo   "║                    Typst REPL v$VERSION                            ║"
+cecho bold "╚═══════════════════════════════════════════════════════════════╝"
+echo ""
+[ -n "$CURRENT_PROJECT" ] && echo "Project: $CURRENT_PROJECT"
+echo ":help | :tutorial | :projects"
+echo ""
+
+# Main loop
+while IFS= read -e -r -p "$(prompt)" line; do
+    history -s "$line"
+    [ "$MULTI_MODE" = true ] && { handle_multi; continue; }
+    
+    cmd="${line%% *}"
+    arg="${line#* }"
+    [ "$cmd" = "$arg" ] && arg=""
+    
+    case "$cmd" in
+        :h|:help|\?)
+            cecho bold "══════════════════════════════════════════════════════════════"
+            echo "  Typst REPL v$VERSION"
+            cecho bold "══════════════════════════════════════════════════════════════"
+            cecho info "PROJECTS"
+            echo "  :projects :new :open :close"
+            echo ""
+            cecho info "NAVIGATION"
+            echo "  :goto <line> :section <name> :sections :context"
+            echo ""
+            cecho info "EDITING"
+            echo "  :show :find :replace :undo :redo :yank :put"
+            echo ""
+            cecho info "DOCUMENT"
+            echo "  :clear :check :compile :format :analyze"
+            echo "  :template :snip :snips :snap :restore"
+            echo ""
+            cecho info "MODE"
+            echo "  :text :pdf :draft :multi :server"
+            echo ""
+            cecho info "OTHER"
+            echo "  :session :git :bib :export :theme :plugin :ai"
+            echo ""
+            echo "  :quit"
+            ;;
+        :tutorial)
+            echo "Quick Start:"
+            echo "1. :open sample      - Open sample project"
+            echo "2. :template paper   - Load template"
+            echo "3. Type content      - Auto-compiles"
+            echo "4. :snips            - List snippets"
+            echo "5. :snap v1          - Save version"
+            echo "6. :export pdf f.pdf - Export"
+            ;;
+        :projects) project_list ;;
+        :new) project_create "$arg" ;;
+        :open) project_open "$arg" ;;
+        :close) project_close ;;
+        :goto) [ -n "$arg" ] && CURRENT_LINE=$arg && show_context ;;
+        :section)
+            load_doc_lines
+            for i in "${!DOC_LINES[@]}"; do
+                if [[ "${DOC_LINES[$i]}" =~ ^=+.*$arg ]]; then
+                    CURRENT_LINE=$((i+1))
+                    show_context
+                    break
+                fi
+            done
+            ;;
+        :sections)
+            load_doc_lines
+            echo "Sections:"
+            for i in "${!DOC_LINES[@]}"; do
+                [[ "${DOC_LINES[$i]}" =~ ^=+ ]] && printf "  L%d: %s\n" $((i+1)) "${DOC_LINES[$i]}"
+            done
+            ;;
+        :context) show_context ;;
+        :show) show_doc ;;
+        :find) grep -n --color=always "$arg" "$DOC" ;;
+        :replace)
+            old="${arg%% *}"
+            new="${arg#* }"
+            [ "$old" != "$new" ] && sed -i "s/$old/$new/g" "$DOC" && compile
+            ;;
+        :undo)
+            if [ "$(wc -l < $DOC)" -gt 1 ]; then
+                tail -1 "$DOC" >> "$UNDO_STACK"
+                head -n -1 "$DOC" > "$DOC.tmp" && mv "$DOC.tmp" "$DOC"
+                echo "Undone"; compile
+            fi
+            ;;
+        :redo)
+            [ -s "$UNDO_STACK" ] && {
+                tail -1 "$UNDO_STACK" >> "$DOC"
+                head -n -1 "$UNDO_STACK" > "$UNDO_STACK.tmp" && mv "$UNDO_STACK.tmp" "$UNDO_STACK"
+                compile
+            }
+            ;;
+        :yank)
+            load_doc_lines
+            CLIPBOARD_DATA="${DOC_LINES[$((CURRENT_LINE-1))]}"
+            echo "Yanked: $CLIPBOARD_DATA"
+            ;;
+        :put)
+            [ -n "$CLIPBOARD_DATA" ] && {
+                load_doc_lines
+                DOC_LINES=("${DOC_LINES[@]:0:$CURRENT_LINE}" "$CLIPBOARD_DATA" "${DOC_LINES[@]:$CURRENT_LINE}")
+                save_doc_lines
+                compile
+            }
+            ;;
+        :clear) echo "" > "$DOC"; echo "Cleared" ;;
+        :check) check ;;
+        :compile) compile ;;
+        :format) format ;;
+        :analyze) analyze ;;
+        :template) load_template "$arg" && compile ;;
+        :snip)
+            snippet=$(get_snippet "$arg")
+            [ $? -eq 0 ] && { echo "$snippet" >> "$DOC"; echo "Inserted"; compile; } || echo "Not found"
+            ;;
+        :snips) list_snippets ;;
+        :snipsave) tail -1 "$DOC" > "$SNIPPETS_DIR/$arg.typ"; echo "Saved: $arg" ;;
+        :snap) snap_save "$arg" ;;
+        :snapshots) snap_list ;;
+        :restore) snap_restore "$arg" ;;
+        :session)
+            sub="${arg%% *}"
+            rest="${arg#* }"
+            case "$sub" in
+                save) session_save "$rest" ;;
+                load) session_load "$rest" ;;
+                list) session_list ;;
+                *) echo "Session: save | load | list" ;;
+            esac
+            ;;
+        :git) git_cmd "${arg%% *}" "${arg#* }" ;;
+        :bib) bib_cmd "${arg%% *}" "${arg#* }" ;;
+        :export)
+            fmt="${arg%% *}"
+            file="${arg#* }"
+            case "$fmt" in
+                pdf) cp "$PDF" "$file"; echo "Exported: $file" ;;
+                svg|png) pdftocairo -$fmt "$PDF" "${file%.*}" 2>/dev/null && echo "Exported" || echo "Install poppler" ;;
+                *) echo "Formats: pdf svg png" ;;
+            esac
+            ;;
+        :text) MODE="text"; [ -n "$VIEWER_PID" ] && kill "$VIEWER_PID"; VIEWER_PID=""; compile ;;
+        :pdf) MODE="pdf"; compile && open_viewer ;;
+        :draft) DRAFT_MODE=true; echo "Draft mode"; compile ;;
+        :server) start_server ;;
+        :unserver) stop_server ;;
+        :multi) MULTI_MODE=true; MULTI_BUFFER=""; echo "Multi-line (:end to finish)" ;;
+        :save) cp "$DOC" "${arg:-doc.typ}"; echo "Saved" ;;
+        :load) [ -f "$arg" ] && { cat "$arg" > "$DOC"; echo "Loaded"; compile; } || echo "Not found" ;;
+        :autosave) [ -z "$arg" ] && AUTOSAVE_FILE="" && echo "Off" || { AUTOSAVE_FILE="$arg"; echo "Auto-save: $arg"; } ;;
+        :theme) [ -n "$arg" ] && load_theme "$arg" || echo "Themes: default dark ocean minimal" ;;
+        :plugin) [ -f "$PLUGINS_DIR/$arg.sh" ] && source "$PLUGINS_DIR/$arg.sh" && echo "Loaded: $arg" || echo "Not found" ;;
+        :ai)
+            sub="${arg%% *}"
+            case "$sub" in
+                config) ai_config ;;
+                *) echo "AI: config (setup AI provider)" ;;
+            esac
+            ;;
+        :setup) run_setup ;;
+        :update) check_update ;;
+        :version) echo "Typst REPL v$VERSION"; typst --version 2>/dev/null ;;
+        :reset) echo "" > "$DOC"; CURRENT_PROJECT=""; AUTOSAVE_FILE=""; CURRENT_LINE=1; echo "Reset" ;;
+        :q|:quit) echo "Bye!"; exit 0 ;;
+        "") ;;
+        :*) echo "Unknown: $cmd" ;;
+        *) echo "$line" >> "$DOC"; MODIFIED=true; compile ;;
+    esac
+done

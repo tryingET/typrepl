@@ -1,0 +1,1001 @@
+#!/bin/bash
+# typst-new - Create new Typst projects from templates
+
+set -e
+
+PROJECTS_DIR="$HOME/.config/typrepl/projects"
+
+usage() {
+    cat << 'EOF'
+typst-new - Create new Typst projects
+
+Usage:
+  typst-new <name>              Create with default template
+  typst-new <name> <template>   Create with specific template
+  typst-new --list              List available templates
+  typst-new --help              Show this help
+
+Templates:
+  paper      Academic paper
+  thesis     Thesis/dissertation
+  letter     Formal letter
+  report     Business report
+  resume     CV/Resume
+  slides     Presentation
+  book       Book/novel
+  poster     Academic poster
+  article    Journal article
+  notes      Lecture notes
+
+Examples:
+  typst-new mypaper paper
+  typst-new thesis_v1 thesis
+  typst-new quickletter letter
+EOF
+    exit 0
+}
+
+list_templates() {
+    echo "Available templates:"
+    echo "  paper     - Academic paper with abstract, sections"
+    echo "  thesis    - Thesis with chapters, TOC"
+    echo "  letter    - Formal business letter"
+    echo "  report    - Executive report"
+    echo "  resume    - Professional CV"
+    echo "  slides    - 16:9 presentation"
+    echo "  book      - Book with chapters"
+    echo "  poster    - A3 academic poster"
+    echo "  article   - Two-column article"
+    echo "  notes     - Lecture notes"
+    exit 0
+}
+
+create_project() {
+    local name="$1"
+    local template="$2"
+    local dir="$PROJECTS_DIR/$name"
+    
+    # Validate name
+    if [ -z "$name" ]; then
+        echo "Error: Project name required"
+        exit 1
+    fi
+    
+    if [ -d "$dir" ]; then
+        echo "Error: Project '$name' already exists"
+        exit 1
+    fi
+    
+    # Create directory structure
+    mkdir -p "$dir/assets"
+    
+    # Generate template
+    case "$template" in
+        paper)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 1in)
+#set text(font: "Libertinus Serif", size: 11pt)
+#set par(justify: true, first-line-indent: 0.5in)
+#set heading(numbering: "1.1")
+
+#show heading.where(level: 1): it => {
+  set align(center)
+  set text(size: 14pt, weight: "bold")
+  it
+}
+
+#align(center)[
+  #text(size: 18pt, weight: "bold")[Paper Title]
+  
+  #v(0.5cm)
+  
+  *Author Name*\
+  *Institution*
+  
+  #v(0.3cm)
+  
+  email\@institution.edu
+]
+
+#v(1cm)
+
+= Abstract
+
+Your abstract here. Summarize the key contributions and findings.
+
+#text(size: 10pt)[
+  *Keywords:* keyword1, keyword2, keyword3
+]
+
+#pagebreak()
+
+= Introduction
+
+Introduce your topic and motivation.
+
+= Related Work
+
+Survey existing approaches.
+
+= Methods
+
+Describe your methodology.
+
+= Results
+
+Present your findings.
+
+= Discussion
+
+Interpret the results.
+
+= Conclusion
+
+Summarize contributions.
+
+#pagebreak()
+
+= References
+
+#bibliography("refs.bib", style: "apa")
+EOF
+            ;;
+            
+        thesis)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: (inside: 1.5in, outside: 1in, y: 1in))
+#set text(font: "Libertinus Serif", size: 11pt)
+#set par(justify: true, first-line-indent: 1em, line-spacing: 1.15)
+#set heading(numbering: "1.1.1")
+
+#show heading.where(level: 1): it => {
+  set align(center)
+  set text(size: 16pt, weight: "bold")
+  it
+}
+
+// Title page
+#align(center)[
+  #v(2cm)
+  
+  #text(size: 24pt, weight: "bold")[Thesis Title]
+  
+  #v(1cm)
+  
+  #text(size: 14pt)[Subtitle if needed]
+  
+  #v(3cm)
+  
+  #text(size: 12pt)[
+    *Author Name*
+    
+    #v(0.5cm)
+    
+    A thesis submitted in partial fulfillment
+    
+    of the requirements for the degree of
+    
+    #v(0.3cm)
+    
+    *Doctor of Philosophy*
+    
+    #v(0.5cm)
+    
+    Department of Subject
+    
+    University Name
+    
+    #v(1cm)
+    
+    Year
+  ]
+]
+
+#pagebreak()
+
+// Abstract
+#align(center)[
+  *Abstract*
+]
+
+Your abstract here.
+
+#pagebreak()
+
+// Table of contents
+#outline(title: [Contents])
+
+#pagebreak()
+
+// List of figures
+#outline(title: [List of Figures], target: figure.where(kind: image))
+
+#pagebreak()
+
+= Chapter 1: Introduction
+
+Background and motivation.
+
+== Problem Statement
+
+Define the problem.
+
+== Contributions
+
+List contributions.
+
+== Organization
+
+Outline the thesis.
+
+= Chapter 2: Literature Review
+
+Survey existing work.
+
+= Chapter 3: Methodology
+
+Describe methods.
+
+= Chapter 4: Implementation
+
+Implementation details.
+
+= Chapter 5: Results
+
+Experimental results.
+
+= Chapter 6: Conclusion
+
+Summary and future work.
+
+#pagebreak()
+
+= References
+
+#bibliography("refs.bib", style: "apa")
+
+#pagebreak()
+
+= Appendix A: Supplementary Material
+
+Additional content.
+EOF
+            ;;
+            
+        letter)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 1in)
+#set text(font: "Libertinus Serif", size: 12pt)
+
+// Sender address
+#align(right)[
+  *Your Name*\
+  Street Address\
+  City, State ZIP\
+  Country
+  
+  #v(0.3cm)
+  
+  Email: your@email.com\
+  Phone: (555) 123-4567
+]
+
+#v(1.5cm)
+
+// Date
+#align(right)[
+  #datetime.today().display("[month repr:long] [day], [year]")
+]
+
+#v(1cm)
+
+// Recipient
+*Recipient Name*\
+Title/Organization\
+Street Address\
+City, State ZIP
+
+#v(1cm)
+
+// Subject
+#text(weight: "bold")[Re: Subject Line]
+
+#v(0.5cm)
+
+Dear Recipient,
+
+#v(0.5cm)
+
+First paragraph: State the purpose of the letter.
+
+#v(0.5cm)
+
+Second paragraph: Provide details and supporting information.
+
+#v(0.5cm)
+
+Third paragraph: State what action you expect or propose.
+
+#v(1cm)
+
+Closing,
+
+#v(1.5cm)
+
+Your Name
+
+#v(0.5cm)
+
+Enclosure: (if applicable)
+EOF
+            ;;
+            
+        report)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 1.5in)
+#set text(font: "Libertinus Sans", size: 11pt)
+#set par(justify: true, leading: 0.5em)
+#set heading(numbering: "1.")
+
+// Title page
+#align(center)[
+  #v(3cm)
+  
+  #text(size: 24pt, weight: "bold")[Report Title]
+  
+  #v(1cm)
+  
+  #text(size: 14pt)[Subtitle]
+  
+  #v(2cm)
+  
+  #text(size: 12pt)[
+    *Prepared by:*
+    Author Name
+    Title/Position
+    
+    #v(1cm)
+    
+    *For:*
+    Client/Department
+    
+    #v(1cm)
+    
+    *Date:*
+    #datetime.today().display("[month repr:long] [year]")
+  ]
+]
+
+#pagebreak()
+
+#align(center)[*Executive Summary*]
+
+Brief overview of key findings and recommendations. Keep to one page.
+
+#pagebreak()
+
+#outline()
+
+#pagebreak()
+
+= Introduction
+
+Background and context.
+
+= Scope
+
+What this report covers.
+
+= Methodology
+
+How the analysis was conducted.
+
+= Findings
+
+== Finding 1
+
+Details.
+
+== Finding 2
+
+Details.
+
+= Analysis
+
+Interpretation of findings.
+
+= Recommendations
+
+== Recommendation 1
+
+Action item.
+
+== Recommendation 2
+
+Action item.
+
+= Conclusion
+
+Summary.
+
+= Appendix
+
+Additional data.
+EOF
+            ;;
+            
+        resume)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 0.75in)
+#set text(font: "Libertinus Sans", size: 10pt)
+
+// Header
+#align(center)[
+  #text(size: 20pt, weight: "bold")[Your Name]
+  
+  #v(0.3cm)
+  
+  email@example.com | (555) 123-4567 | City, State
+  
+  #v(0.2cm)
+  
+  linkedin.com/in/yourname | github.com/yourname
+]
+
+#v(0.75cm)
+
+// Summary
+#text(weight: "bold", size: 11pt)[PROFESSIONAL SUMMARY]
+
+#v(0.2cm)
+
+Results-driven professional with X years of experience in [field]. Proven track record of [achievements]. Skilled in [key skills].
+
+#v(0.5cm)
+
+// Experience
+#text(weight: "bold", size: 11pt)[PROFESSIONAL EXPERIENCE]
+
+#v(0.2cm)
+
+*Job Title* | Company Name | City, State | Month Year - Present
+
+#v(0.1cm)
+
+- Accomplished X, resulting in Y% improvement
+- Led initiative that achieved Z outcome
+- Managed team of N people / budget of $X
+
+#v(0.3cm)
+
+*Previous Job Title* | Previous Company | City, State | Month Year - Month Year
+
+#v(0.1cm)
+
+- Key achievement with quantifiable results
+- Another significant contribution
+- Notable project or responsibility
+
+#v(0.5cm)
+
+// Education
+#text(weight: "bold", size: 11pt)[EDUCATION]
+
+#v(0.2cm)
+
+*Degree Name* | University Name | Graduation Year
+
+#v(0.1cm)
+
+- Relevant coursework, honors, or achievements
+- GPA if above 3.5
+
+#v(0.5cm)
+
+// Skills
+#text(weight: "bold", size: 11pt)[SKILLS]
+
+#v(0.2cm)
+
+*Technical:* Skill 1, Skill 2, Skill 3, Skill 4
+
+#v(0.1cm)
+
+*Languages:* Language 1 (Fluent), Language 2 (Conversational)
+
+#v(0.1cm)
+
+*Certifications:* Certification 1, Certification 2
+
+#v(0.5cm)
+
+// Projects (optional)
+#text(weight: "bold", size: 11pt)[NOTABLE PROJECTS]
+
+#v(0.2cm)
+
+*Project Name* | Year
+
+Brief description of project and your role.
+EOF
+            ;;
+            
+        slides)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "presentation-16-9", margin: 0)
+#set text(size: 24pt, font: "Libertinus Sans")
+#set par(leading: 0.5em)
+
+#show heading.where(level: 1): it => {
+  set align(center)
+  set text(size: 32pt, weight: "bold")
+  it
+}
+
+// Title slide
+#align(center)[
+  #v(3cm)
+  
+  #text(size: 42pt, weight: "bold")[Presentation Title]
+  
+  #v(1cm)
+  
+  #text(size: 18pt)[Subtitle]
+  
+  #v(2cm)
+  
+  Author Name
+  
+  Institution
+  
+  Date
+]
+
+#pagebreak()
+
+// Outline
+= Outline
+
+- Introduction
+- Background
+- Methods
+- Results
+- Conclusion
+
+#pagebreak()
+
+// Content slides
+= Introduction
+
+- Key point 1
+- Key point 2
+- Key point 3
+
+#pagebreak()
+
+= Background
+
+#align(center)[
+  Context and motivation
+]
+
+#pagebreak()
+
+= Methods
+
+Describe your methodology
+
+- Step 1
+- Step 2
+- Step 3
+
+#pagebreak()
+
+= Results
+
+Key findings:
+
+$ E = m c^2 $
+
+#pagebreak()
+
+= Discussion
+
+Interpret results here
+
+#pagebreak()
+
+= Conclusion
+
+- Summary point 1
+- Summary point 2
+- Future work
+
+#pagebreak()
+
+// Thank you
+#align(center)[
+  #v(4cm)
+  
+  #text(size: 36pt)[Thank You!]
+  
+  #v(1cm)
+  
+  Questions?
+  
+  #v(1cm)
+  
+  #text(size: 14pt)[email@example.com]
+]
+EOF
+            ;;
+            
+        book)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a5", margin: (inside: 1.25in, outside: 0.75in, y: 0.75in))
+#set text(font: "Libertinus Serif", size: 10pt)
+#set par(justify: true, first-line-indent: 1em)
+#set heading(numbering: "1.")
+
+// Set up page headers
+#set page(header: align(right)[
+  #text(size: 9pt, style: "italic")[Book Title]
+], footer: align(center)[
+  #text(size: 9pt)[#counter(page).display()]
+])
+
+// Half title page
+#align(center)[
+  #v(5cm)
+  
+  #text(size: 28pt, weight: "bold")[Book Title]
+]
+
+#pagebreak()
+
+// Title page
+#align(center)[
+  #v(3cm)
+  
+  #text(size: 28pt, weight: "bold")[Book Title]
+  
+  #v(1cm)
+  
+  #text(size: 14pt)[Subtitle]
+  
+  #v(3cm)
+  
+  #text(size: 12pt)[
+    By Author Name
+  ]
+]
+
+#pagebreak()
+
+// Copyright
+#text(size: 8pt)[
+  Copyright © Year by Author Name
+
+  All rights reserved.
+
+  ISBN: XXX-X-XXXX-XXXX-X
+]
+
+#pagebreak()
+
+// Dedication
+#align(center)[
+  #v(6cm)
+  
+  #text(style: "italic")[
+    Dedicated to...
+  ]
+]
+
+#pagebreak()
+
+// Table of contents
+#outline(title: [Contents])
+
+#pagebreak()
+
+// Chapter 1
+= Chapter One: The Beginning
+
+The first paragraph of your book begins here. Hook the reader.
+
+#pagebreak()
+
+// Chapter 2
+= Chapter Two: Development
+
+Continue the story.
+
+= Chapter Three: Climax
+
+The turning point.
+
+= Chapter Four: Resolution
+
+The ending.
+EOF
+            ;;
+            
+        poster)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a3", margin: 1cm, columns: 3)
+#set text(size: 14pt, font: "Libertinus Sans")
+
+// Title banner
+#colbreak()
+
+#align(center)[
+  #box(width: 100%, fill: blue.lighten(80%), inset: 1cm)[
+    #align(center)[
+      #text(size: 28pt, weight: "bold")[Poster Title]
+      
+      #v(0.3cm)
+      
+      #text(size: 14pt)[
+        Author^1, Co-Author^2
+      ]
+      
+      #v(0.2cm)
+      
+      #text(size: 10pt)[
+        ^1 Institution One  |  ^2 Institution Two
+      ]
+    ]
+  ]
+]
+
+#v(1cm)
+
+// Abstract
+#box(width: 100%, fill: gray.lighten(90%), inset: 0.5cm)[
+  *Abstract:* Brief summary of the research and key findings.
+]
+
+#v(0.5cm)
+
+// Columns start here
+= Introduction
+
+Background and motivation for the research.
+
+- Key point 1
+- Key point 2
+
+= Methods
+
+Description of methodology.
+
+#figure(
+  [],
+  caption: [Method diagram],
+)
+
+= Results
+
+Key findings.
+
+#figure(
+  [],
+  caption: [Results graph],
+)
+
+= Conclusion
+
+Summary and future work.
+
+= References
+
+1. Reference One
+2. Reference Two
+
+= Contact
+
+email\@institution.edu
+
+#v(0.5cm)
+
+#align(center)[
+  Scan for more info
+]
+EOF
+            ;;
+            
+        article)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 0.75in, columns: 2, column-gutter: 0.5in)
+#set text(font: "Libertinus Serif", size: 9pt)
+#set par(justify: true)
+
+#show heading.where(level: 1): it => {
+  set text(size: 12pt, weight: "bold")
+  set align(left)
+  it
+}
+
+// Header
+#set page(header: align(center)[
+  #text(size: 8pt)[Author Name · Article Title · Journal Name]
+])
+
+// Title
+#align(center)[
+  #text(size: 14pt, weight: "bold")[Article Title]
+  
+  #v(0.3cm)
+  
+  #text(size: 9pt)[
+    Author Name^1, Co-Author^2
+    
+    #v(0.2cm)
+    
+    ^1 Institution  |  ^2 Institution
+  ]
+]
+
+#v(0.5cm)
+
+// Abstract
+#box(width: 100%, fill: gray.lighten(95%), inset: 0.3cm)[
+  *Abstract* — Summary of the article in 150-200 words. State the problem, method, results, and conclusion.
+]
+
+#v(0.3cm)
+
+= Introduction
+
+Introduce the topic and its importance.
+
+= Related Work
+
+Brief survey.
+
+= Method
+
+Describe approach.
+
+= Results
+
+Present findings.
+
+$ E = m c^2 $
+
+= Discussion
+
+Interpret results.
+
+= Conclusion
+
+Summarize.
+
+#colbreak()
+
+= References
+
+#bibliography("refs.bib", style: "apa")
+EOF
+            ;;
+            
+        notes)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 1in)
+#set text(font: "Libertinus Sans", size: 11pt)
+#set par(justify: false)
+
+// Header
+#set page(header: align(right)[
+  #text(size: 9pt, style: "italic")[Course Name — Notes]
+])
+
+= Lecture Notes: Course Name
+
+*Instructor:* Professor Name
+*Date:* #datetime.today().display("[month repr:long] [day], [year]")
+
+== Lecture 1: Introduction
+
+Key points:
+- Point 1
+- Point 2
+- Point 3
+
+Important concepts:
+- *Concept A*: Definition
+- *Concept B*: Definition
+
+Notes:
+Your notes here.
+
+---
+
+== Lecture 2: Topic
+
+Main ideas:
+- Idea 1
+- Idea 2
+
+Formulas:
+$ E = m c^2 $
+
+Examples:
+1. Example 1
+2. Example 2
+
+Questions to review:
+- Question 1?
+- Question 2?
+
+---
+
+== Lecture 3: Topic
+
+Notes continue...
+
+// Additional pages
+#pagebreak()
+
+= Summary
+
+Key takeaways from the course.
+
+= Formulas Reference
+
+Important formulas:
+- Formula 1: $ x = y $
+- Formula 2: $ a + b = c $
+
+= Glossary
+
+- *Term 1*: Definition
+- *Term 2*: Definition
+EOF
+            ;;
+            
+        *)
+            # Default/empty
+            echo "= $name" > "$dir/main.typ"
+            ;;
+    esac
+    
+    # Create project metadata
+    cat > "$dir/project.yaml" << EOF
+name: $name
+created: $(date -Iseconds)
+template: ${template:-empty}
+EOF
+    
+    # Create empty refs.bib for templates that use it
+    if grep -q "bibliography" "$dir/main.typ" 2>/dev/null; then
+        echo "" > "$dir/refs.bib"
+    fi
+    
+    # Compile
+    typst compile "$dir/main.typ" "$dir/main.pdf" 2>/dev/null || true
+    
+    echo "✓ Created project: $name"
+    echo "  Location: $dir"
+    echo "  Template: ${template:-empty}"
+    echo ""
+    echo "Open with:"
+    echo "  typrepl :open $name"
+    echo "  typst-tui"
+    echo "  \$EDITOR $dir/main.typ"
+}
+
+# Parse arguments
+case "${1:-}" in
+    --help|-h) usage ;;
+    --list|-l) list_templates ;;
+    "")
+        echo "Usage: typst-new <name> [template]"
+        echo "       typst-new --list    List templates"
+        echo "       typst-new --help    Show help"
+        exit 1
+        ;;
+esac
+
+create_project "$1" "${2:-paper}"

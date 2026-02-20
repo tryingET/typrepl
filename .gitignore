@@ -1,0 +1,19 @@
+# Git ignore for Typst REPL development
+
+# Editor
+*.swp
+*.swo
+*~
+.*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temp
+tmp/
+*.tmp
+*.temp
+
+# Generated
+*.pdf

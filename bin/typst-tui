@@ -1,0 +1,570 @@
+#!/bin/bash
+# Typst TUI - Terminal User Interface for Typst REPL
+# Requires: fzf, bat
+
+TYPST_DIR="$HOME/.config/typrepl"
+PROJECTS_DIR="$TYPST_DIR/projects"
+
+# Colors
+B='\033[1m'
+R='\033[0m'
+G='\033[32m'
+Y='\033[33m'
+B='\033[34m'
+M='\033[35m'
+C='\033[36m'
+
+show_banner() {
+    clear
+    echo -e "${C}╔═══════════════════════════════════════════════════════════════╗"
+    echo -e "║                    ${B}Typst TUI${R}${C}                                ║"
+    echo -e "║              Interactive Document Editor                       ║"
+    echo -e "╚═══════════════════════════════════════════════════════════════╝${R}"
+    echo ""
+}
+
+show_menu() {
+    local title="$1"
+    shift
+    local options=("$@")
+    
+    printf "%s\n" "${options[@]}" | fzf \
+        --height=60% \
+        --layout=reverse \
+        --border=rounded \
+        --prompt="> " \
+        --header="$title" \
+        --preview-window=hidden \
+        --cycle
+}
+
+show_projects() {
+    local projects=$(ls -1 "$PROJECTS_DIR" 2>/dev/null)
+    
+    if [ -z "$projects" ]; then
+        echo "No projects found. Create one first."
+        read -p "Press Enter..."
+        return
+    fi
+    
+    local selected=$(echo "$projects" | fzf \
+        --height=50% \
+        --layout=reverse \
+        --border=rounded \
+        --prompt="Select project: " \
+        --preview="cat $PROJECTS_DIR/{}/main.typ 2>/dev/null | head -30" \
+        --preview-window=right:60%)
+    
+    [ -n "$selected" ] && edit_project "$selected"
+}
+
+edit_project() {
+    local project="$1"
+    local project_dir="$PROJECTS_DIR/$project"
+    
+    while true; do
+        clear
+        show_banner
+        echo -e "${G}Project: $project${R}"
+        echo ""
+        
+        local action=$(show_menu "Project: $project" \
+            "📄 Edit document" \
+            "📋 Show document" \
+            "📊 Statistics" \
+            "📑 Sections" \
+            "🔍 Find" \
+            "📝 New section" \
+            "🔧 Settings" \
+            "💾 Export" \
+            "⬅ Back to main menu")
+        
+        case "$action" in
+            *Edit*)
+                ${EDITOR:-nano} "$project_dir/main.typ"
+                typst compile "$project_dir/main.typ" "$project_dir/main.pdf" 2>/dev/null
+                ;;
+            *Show*)
+                bat --language=typst "$project_dir/main.typ" 2>/dev/null || cat "$project_dir/main.typ"
+                read -p "Press Enter..."
+                ;;
+            *Statistics*)
+                echo ""
+                echo "Document Statistics:"
+                echo "  Lines: $(wc -l < "$project_dir/main.typ")"
+                echo "  Words: $(wc -w < "$project_dir/main.typ")"
+                echo "  Chars: $(wc -c < "$project_dir/main.typ")"
+                echo "  Sections: $(grep -c '^= ' "$project_dir/main.typ" 2>/dev/null || echo 0)"
+                read -p "Press Enter..."
+                ;;
+            *Sections*)
+                grep -n '^=' "$project_dir/main.typ" | head -20
+                read -p "Press Enter..."
+                ;;
+            *Find*)
+                read -p "Search: " query
+                grep -n --color=always "$query" "$project_dir/main.typ"
+                read -p "Press Enter..."
+                ;;
+            *section*)
+                read -p "Section title: " title
+                read -p "Level (1-3): " level
+                local prefix=$(printf '=%.0s' $(seq 1 ${level:-1}))
+                echo "" >> "$project_dir/main.typ"
+                echo "$prefix $title" >> "$project_dir/main.typ"
+                echo "Section added"
+                read -p "Press Enter..."
+                ;;
+            *Export*)
+                export_menu "$project"
+                ;;
+            *Settings*)
+                settings_menu "$project"
+                ;;
+            *Back*|"")
+                return
+                ;;
+        esac
+    done
+}
+
+export_menu() {
+    local project="$1"
+    local project_dir="$PROJECTS_DIR/$project"
+    
+    local format=$(show_menu "Export format" \
+        "PDF Document" \
+        "SVG Image" \
+        "PNG Image" \
+        "HTML (via Pandoc)" \
+        "Markdown (via Pandoc)")
+    
+    local output="$HOME/${project}_$(date +%Y%m%d)"
+    
+    case "$format" in
+        *PDF*)
+            typst compile "$project_dir/main.typ" "${output}.pdf"
+            echo "Exported to: ${output}.pdf"
+            ;;
+        *SVG*)
+            pdftocairo -svg "$project_dir/main.pdf" "${output}" 2>/dev/null
+            echo "Exported to: ${output}.svg"
+            ;;
+        *PNG*)
+            pdftocairo -png "$project_dir/main.pdf" "${output}" 2>/dev/null
+            echo "Exported to: ${output}.png"
+            ;;
+        *HTML*)
+            pandoc "$project_dir/main.typ" -o "${output}.html" 2>/dev/null
+            echo "Exported to: ${output}.html"
+            ;;
+        *Markdown*)
+            pandoc "$project_dir/main.typ" -o "${output}.md" 2>/dev/null
+            echo "Exported to: ${output}.md"
+            ;;
+    esac
+    read -p "Press Enter..."
+}
+
+settings_menu() {
+    local project="$1"
+    local project_dir="$PROJECTS_DIR/$project"
+    
+    local setting=$(show_menu "Project settings" \
+        "Change font" \
+        "Change page size" \
+        "Change margins" \
+        "Toggle justification" \
+        "Add columns")
+    
+    case "$setting" in
+        *font*)
+            read -p "Font name (e.g., Libertinus Serif): " font
+            sed -i "s/font: \"[^\"]*\"/font: \"$font\"/" "$project_dir/main.typ" 2>/dev/null || \
+                echo "#set text(font: \"$font\")" >> "$project_dir/main.typ"
+            ;;
+        *page*)
+            read -p "Page size (a4, a5, letter, us-letter): " size
+            sed -i "s/paper: \"[^\"]*\"/paper: \"$size\"/" "$project_dir/main.typ" 2>/dev/null || \
+                echo "#set page(paper: \"$size\")" >> "$project_dir/main.typ"
+            ;;
+        *margin*)
+            read -p "Margin (e.g., 1in, 2cm): " margin
+            sed -i "s/margin: [^,)]*/margin: $margin/" "$project_dir/main.typ" 2>/dev/null || \
+                echo "#set page(margin: $margin)" >> "$project_dir/main.typ"
+            ;;
+        *justification*)
+            if grep -q "justify: true" "$project_dir/main.typ"; then
+                sed -i 's/justify: true/justify: false/' "$project_dir/main.typ"
+                echo "Justification disabled"
+            else
+                sed -i 's/justify: false/justify: true/' "$project_dir/main.typ" 2>/dev/null || \
+                    echo "#set par(justify: true)" >> "$project_dir/main.typ"
+                echo "Justification enabled"
+            fi
+            ;;
+        *column*)
+            read -p "Number of columns: " cols
+            echo "#set page(columns: $cols)" >> "$project_dir/main.typ"
+            ;;
+    esac
+    read -p "Press Enter..."
+}
+
+create_project() {
+    read -p "Project name: " name
+    
+    [ -z "$name" ] && return
+    
+    local dir="$PROJECTS_DIR/$name"
+    mkdir -p "$dir/assets"
+    
+    # Select template
+    local template=$(show_menu "Select template" \
+        "Empty document" \
+        "Academic paper" \
+        "Thesis" \
+        "Letter" \
+        "Report" \
+        "Resume" \
+        "Slides")
+    
+    case "$template" in
+        *Empty*) echo "# $name" > "$dir/main.typ" ;;
+        *paper*)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 1in)
+#set text(font: "Libertinus Serif", size: 11pt)
+#set par(justify: true)
+
+= Title
+
+Author Name | Date
+
+== Abstract
+
+Abstract here.
+
+== Introduction
+
+Content here.
+
+== Methods
+
+== Results
+
+== Conclusion
+EOF
+            ;;
+        *Thesis*)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 1.5in)
+#set text(font: "Libertinus Serif", size: 11pt)
+#set par(justify: true)
+#set heading(numbering: "1.1")
+
+#align(center)[
+  #text(size: 24pt, weight: "bold")[Thesis Title]
+  #v(1cm)
+  Author Name
+  University
+  Date
+]
+
+#pagebreak()
+#outline()
+
+#pagebreak()
+= Chapter 1: Introduction
+
+Content here.
+EOF
+            ;;
+        *Letter*)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 1in)
+#set text(font: "Libertinus Serif", size: 12pt)
+
+#align(right)[
+  *Your Name*
+  Address
+  City
+]
+
+#v(1cm)
+
+#align(left)[
+  *Recipient*
+  Address
+]
+
+#v(1cm)
+
+Dear Recipient,
+
+#v(0.5cm)
+
+Your letter here.
+
+#v(1cm)
+
+Sincerely,
+
+Your Name
+EOF
+            ;;
+        *Report*)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 1.5in)
+#set text(font: "Libertinus Sans", size: 11pt)
+
+#align(center)[
+  #text(size: 20pt, weight: "bold")[Report Title]
+  #v(0.5cm)
+  Author | Date
+]
+
+= Executive Summary
+
+Summary here.
+
+= Introduction
+
+Background.
+
+= Findings
+
+Results.
+
+= Recommendations
+
+Actions.
+EOF
+            ;;
+        *Resume*)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "a4", margin: 0.75in)
+#set text(font: "Libertinus Sans", size: 10pt)
+
+#align(center)[
+  #text(size: 18pt, weight: "bold")[Your Name]
+  email@example.com | (555) 123-4567
+]
+
+#v(0.5cm)
+
+#text(weight: "bold")[SUMMARY]
+Brief professional summary.
+
+#v(0.3cm)
+
+#text(weight: "bold")[EXPERIENCE]
+
+*Position* | Company | Date-Present
+- Achievement 1
+- Achievement 2
+
+#v(0.3cm)
+
+#text(weight: "bold")[EDUCATION]
+*Degree* | University | Year
+
+#v(0.3cm)
+
+#text(weight: "bold")[SKILLS]
+Technical: Skill 1, Skill 2
+EOF
+            ;;
+        *Slides*)
+            cat > "$dir/main.typ" << 'EOF'
+#set page(paper: "presentation-16-9")
+#set text(size: 24pt, font: "Libertinus Sans")
+
+#align(center)[
+  #text(size: 36pt, weight: "bold")[Presentation Title]
+  #v(1cm)
+  Author | Date
+]
+
+#pagebreak()
+
+= Slide 1
+
+- Point one
+- Point two
+- Point three
+
+#pagebreak()
+
+= Slide 2
+
+$ E = m c^2 $
+
+Important equation.
+
+#pagebreak()
+
+= Conclusion
+
+Thank you!
+EOF
+            ;;
+    esac
+    
+    # Create project file
+    cat > "$dir/project.yaml" << EOF
+name: $name
+created: $(date -Iseconds)
+template: ${template%% *}
+EOF
+    
+    # Compile initial
+    typst compile "$dir/main.typ" "$dir/main.pdf" 2>/dev/null
+    
+    echo "Created project: $name"
+    read -p "Press Enter..."
+}
+
+insert_snippet() {
+    local snippets_dir="$TYPST_DIR/snippets"
+    local built_in="math:Inline math: \$ x \$
+eq:Equation: \$ x = y \$
+sum:Summation: \$ sum_(i=1)^n a_i \$
+int:Integral: \$ integral_a^b f(x) dif x \$
+fig:Figure: #figure(image(\"file.png\"), caption: [])
+tbl:Table: #table(columns: 2, [A], [B])
+list:Bullet list: - Item
+enum:Numbered list: + Item
+toc:Table of contents: #outline()
+bib:Bibliography: #bibliography(\"refs.bib\")
+page:Page break: #pagebreak()"
+    
+    local all_snippets="$built_in"
+    
+    # Add custom snippets
+    for f in "$snippets_dir"/*.typ; do
+        [ -f "$f" ] && all_snippets+="$(basename "$f" .typ):Custom:$(head -1 "$f")"$'\n'
+    done
+    
+    local selected=$(echo "$all_snippets" | fzf \
+        --height=50% \
+        --layout=reverse \
+        --border=rounded \
+        --prompt="Select snippet: " \
+        --with-nth=1,2 \
+        --delimiter=:)
+    
+    [ -n "$selected" ] && echo "$selected" | cut -d: -f3-
+}
+
+view_pdf() {
+    local projects=$(ls -1 "$PROJECTS_DIR" 2>/dev/null)
+    
+    [ -z "$projects" ] && echo "No projects" && return
+    
+    local selected=$(echo "$projects" | fzf \
+        --height=40% \
+        --layout=reverse \
+        --prompt="View PDF: ")
+    
+    [ -n "$selected" ] && [ -f "$PROJECTS_DIR/$selected/main.pdf" ] && {
+        if command -v zathura &>/dev/null; then
+            zathura "$PROJECTS_DIR/$selected/main.pdf" &
+        elif command -v xdg-open &>/dev/null; then
+            xdg-open "$PROJECTS_DIR/$selected/main.pdf" &
+        fi
+    }
+}
+
+show_help() {
+    clear
+    cat << 'EOF'
+╔═══════════════════════════════════════════════════════════════╗
+║                    Typst TUI Help                              ║
+╚═══════════════════════════════════════════════════════════════╝
+
+NAVIGATION
+  ↑/↓     Move selection
+  Enter   Confirm
+  Tab     Switch pane
+  Esc     Back/Cancel
+  /       Search
+  q       Quit
+
+KEYBOARD SHORTCUTS (in editor)
+  Ctrl+S  Save
+  Ctrl+P  Preview PDF
+  Ctrl+Q  Quit
+
+DOCUMENT STRUCTURE
+  = Heading 1
+  == Heading 2
+  === Heading 3
+  
+  *bold*     _italic_     `code`
+  
+  - Bullet list
+  + Numbered list
+  
+  $ math inline $
+  $$ block math $$
+
+COMMANDS
+  :w       Save
+  :q       Quit
+  :help    Show help
+
+FILES
+  Projects: ~/.config/typrepl/projects/
+  Config:  ~/.config/typrepl/
+
+Press Enter to close...
+EOF
+    read
+}
+
+# Main menu
+main() {
+    # Check dependencies
+    command -v fzf &>/dev/null || { echo "Requires fzf"; exit 1; }
+    command -v typst &>/dev/null || { echo "Requires typst"; exit 1; }
+    
+    mkdir -p "$PROJECTS_DIR"
+    
+    while true; do
+        show_banner
+        
+        local action=$(show_menu "Main Menu" \
+            "📂 Projects" \
+            "➕ New Project" \
+            "📄 Insert Snippet" \
+            "👁 View PDF" \
+            "📖 Templates" \
+            "⚙ Settings" \
+            "❓ Help" \
+            "🚪 Quit")
+        
+        case "$action" in
+            *Projects*) show_projects ;;
+            *Project*) create_project ;;
+            *Snippet*) insert_snippet ;;
+            *PDF*) view_pdf ;;
+            *Template*)
+                echo "Template gallery coming soon..."
+                read -p "Press Enter..."
+                ;;
+            *Settings*)
+                echo "Global settings coming soon..."
+                read -p "Press Enter..."
+                ;;
+            *Help*) show_help ;;
+            *Quit*|"")
+                clear
+                echo "Goodbye!"
+                exit 0
+                ;;
+        esac
+    done
+}
+
+main "$@"

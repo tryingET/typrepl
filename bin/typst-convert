@@ -1,0 +1,149 @@
+#!/bin/bash
+# typst-convert - Convert between Typst and other formats
+
+set -e
+
+usage() {
+    cat << 'EOF'
+typst-convert - Convert between formats
+
+Usage:
+  typst-convert <input> <output>     Convert file
+  typst-convert md:typ <file>        Markdown to Typst
+  typst-convert typ:md <file>        Typst to Markdown
+  typst-convert tex:typ <file>       LaTeX to Typst
+  typst-convert typ:html <file>      Typst to HTML
+  typst-convert typ:docx <file>      Typst to Word
+
+Examples:
+  typst-convert document.md document.typ
+  typst-convert typ:md paper.typ
+  typst-convert md:typ README.md
+
+Requires: pandoc for most conversions
+EOF
+    exit 0
+}
+
+check_pandoc() {
+    if ! command -v pandoc &>/dev/null; then
+        echo "Error: pandoc is required for conversions"
+        echo "Install: pacman -S pandoc"
+        exit 1
+    fi
+}
+
+convert_md_to_typ() {
+    local input="$1"
+    local output="${2:-${input%.md}.typ}"
+    
+    check_pandoc
+    
+    echo "Converting: $input → $output"
+    
+    pandoc "$input" -o "$output" --wrap=preserve
+    
+    # Common replacements for better Typst compatibility
+    sed -i \
+        -e 's/\\$/$$/g' \
+        -e 's/```{/```typst/g' \
+        -e 's/{\.typst}//g' \
+        "$output" 2>/dev/null || true
+    
+    echo "✓ Done"
+}
+
+convert_typ_to_md() {
+    local input="$1"
+    local output="${2:-${input%.typ}.md}"
+    
+    check_pandoc
+    
+    echo "Converting: $input → $output"
+    pandoc "$input" -o "$output"
+    echo "✓ Done"
+}
+
+convert_tex_to_typ() {
+    local input="$1"
+    local output="${2:-${input%.tex}.typ}"
+    
+    check_pandoc
+    
+    echo "Converting: $input → $output"
+    
+    # Pandoc can read LaTeX and write Typst
+    pandoc "$input" -f latex -t typst -o "$output"
+    
+    echo "✓ Done (manual review recommended)"
+}
+
+convert_typ_to_html() {
+    local input="$1"
+    local output="${2:-${input%.typ}.html}"
+    
+    check_pandoc
+    
+    echo "Converting: $input → $output"
+    
+    pandoc "$input" -o "$output" --standalone --metadata title="$(basename "${input%.typ}")"
+    
+    echo "✓ Done"
+}
+
+convert_typ_to_docx() {
+    local input="$1"
+    local output="${2:-${input%.typ}.docx}"
+    
+    check_pandoc
+    
+    echo "Converting: $input → $output"
+    
+    pandoc "$input" -o "$output"
+    
+    echo "✓ Done"
+}
+
+auto_convert() {
+    local input="$1"
+    local output="$2"
+    
+    if [ -z "$input" ] || [ -z "$output" ]; then
+        echo "Error: Both input and output files required"
+        usage
+    fi
+    
+    local in_ext="${input##*.}"
+    local out_ext="${output##*.}"
+    
+    case "$in_ext:$out_ext" in
+        md:typ) convert_md_to_typ "$input" "$output" ;;
+        typ:md) convert_typ_to_md "$input" "$output" ;;
+        tex:typ) convert_tex_to_typ "$input" "$output" ;;
+        typ:html) convert_typ_to_html "$input" "$output" ;;
+        typ:docx) convert_typ_to_docx "$input" "$output" ;;
+        *)
+            echo "Unsupported conversion: $in_ext → $out_ext"
+            echo "Supported: md→typ, typ→md, tex→typ, typ→html, typ→docx"
+            exit 1
+            ;;
+    esac
+}
+
+# Parse arguments
+case "${1:-}" in
+    --help|-h) usage ;;
+    md:typ) convert_md_to_typ "$2" "$3" ;;
+    typ:md) convert_typ_to_md "$2" "$3" ;;
+    tex:typ) convert_tex_to_typ "$2" "$3" ;;
+    typ:html) convert_typ_to_html "$2" "$3" ;;
+    typ:docx) convert_typ_to_docx "$2" "$3" ;;
+    *)
+        if [ -n "$1" ] && [ -n "$2" ]; then
+            auto_convert "$1" "$2"
+        else
+            echo "Error: Invalid arguments"
+            usage
+        fi
+        ;;
+esac

@@ -1,0 +1,51 @@
+.Dd February 2024
+.Dt TYPREPL 1
+.Os
+.Sh NAME
+.Nm typrepl
+.Nd interactive Typst document authoring environment
+.Sh SYNOPSIS
+.Nm
+.Op Ar project
+.Nm
+.Cm open Ar project
+.Nm
+.Cm new Ar name Op Ar template
+.Nm
+.Cm list
+.Sh DESCRIPTION
+.Nm
+is an interactive REPL for authoring Typst documents.
+.Ss Commands
+.Bl -tag -width "new name template"
+.It Cm open Ar project
+Open a project.
+.It Cm new Ar name Op Ar template
+Create project from template.
+.It Cm list
+List all projects.
+.El
+.Ss Templates
+paper, thesis, letter, report, resume, slides, book, poster, article, notes
+.Ss REPL Commands
+.Bl -tag -width ":template name"
+.It Ic :help
+Show command reference.
+.It Ic :open Ar name
+Open project.
+.It Ic :template Ar name
+Load template.
+.It Ic :snip Ar name
+Insert snippet.
+.It Ic :compile
+Compile document.
+.It Ic :export pdf Ar file
+Export to PDF.
+.It Ic :quit
+Exit REPL.
+.El
+.Sh FILES
+.Pa ~/.config/typrepl/
+Configuration directory.
+.Sh SEE ALSO
+.Xr typst 1

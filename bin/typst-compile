@@ -1,0 +1,141 @@
+#!/bin/bash
+# typst-compile - Compile Typst documents with smart features
+
+set -e
+
+usage() {
+    cat << 'EOF'
+typst-compile - Compile Typst documents
+
+Usage:
+  typst-compile <file.typ>           Compile to PDF
+  typst-compile <file.typ> --watch   Watch and recompile
+  typst-compile <file.typ> --open    Compile and open
+  typst-compile --all                Compile all projects
+  typst-compile --check              Syntax check only
+
+Options:
+  --watch, -w    Watch for changes
+  --open, -o     Open PDF after compiling
+  --all, -a      Compile all projects
+  --check, -c    Syntax check only
+  --help, -h     Show this help
+EOF
+    exit 0
+}
+
+compile_file() {
+    local file="$1"
+    local output="${file%.typ}.pdf"
+    
+    if [ ! -f "$file" ]; then
+        echo "Error: File not found: $file"
+        exit 1
+    fi
+    
+    echo "Compiling: $file"
+    
+    if typst compile "$file" "$output" 2>&1; then
+        echo "✓ Output: $output"
+        echo "  Size: $(du -h "$output" | cut -f1)"
+        echo "  Pages: $(pdfinfo "$output" 2>/dev/null | grep Pages | awk '{print $2}' || echo '?')"
+    else
+        echo "✗ Compilation failed"
+        exit 1
+    fi
+}
+
+watch_file() {
+    local file="$1"
+    
+    echo "Watching: $file (Ctrl+C to stop)"
+    typst watch "$file"
+}
+
+compile_and_open() {
+    local file="$1"
+    local output="${file%.typ}.pdf"
+    
+    compile_file "$file"
+    
+    if command -v xdg-open &>/dev/null; then
+        xdg-open "$output" &
+    elif command -v open &>/dev/null; then
+        open "$output" &
+    fi
+}
+
+compile_all() {
+    local projects_dir="$HOME/.config/typrepl/projects"
+    local count=0
+    local failed=0
+    
+    echo "Compiling all projects..."
+    echo "────────────────────────────"
+    
+    for dir in "$projects_dir"/*; do
+        [ -d "$dir" ] || continue
+        local name=$(basename "$dir")
+        local typ_file="$dir/main.typ"
+        
+        if [ -f "$typ_file" ]; then
+            echo -n "  $name... "
+            if typst compile "$typ_file" "$dir/main.pdf" 2>/dev/null; then
+                echo "✓"
+                ((count++))
+            else
+                echo "✗"
+                ((failed++))
+            fi
+        fi
+    done
+    
+    echo "────────────────────────────"
+    echo "Compiled: $count | Failed: $failed"
+}
+
+check_syntax() {
+    local file="$1"
+    
+    if typst compile "$file" /dev/null 2>&1; then
+        echo "✓ Syntax OK: $file"
+    else
+        echo "✗ Syntax errors in: $file"
+        typst compile "$file" /dev/null 2>&1
+        exit 1
+    fi
+}
+
+# Parse arguments
+WATCH=false
+OPEN=false
+ALL=false
+CHECK=false
+FILE=""
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --watch|-w) WATCH=true ;;
+        --open|-o) OPEN=true ;;
+        --all|-a) ALL=true ;;
+        --check|-c) CHECK=true ;;
+        --help|-h) usage ;;
+        *) FILE="$1" ;;
+    esac
+    shift
+done
+
+if $ALL; then
+    compile_all
+elif $CHECK && [ -n "$FILE" ]; then
+    check_syntax "$FILE"
+elif $WATCH && [ -n "$FILE" ]; then
+    watch_file "$FILE"
+elif $OPEN && [ -n "$FILE" ]; then
+    compile_and_open "$FILE"
+elif [ -n "$FILE" ]; then
+    compile_file "$FILE"
+else
+    echo "Error: No file specified"
+    usage
+fi
