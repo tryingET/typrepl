@@ -15,6 +15,8 @@ This file records the repo-local selected subset for typREPL, a Typst/REPL snipp
 
 Machine-readable recognition lives in `policy/engineering-lane.json`.
 
+Release pin: `v0.12.0` (`3fc8387274dddccbae3d7fab80954ad483c9b681`).
+
 ## Selected lane status
 
 - No first-class engineering-core language lane is selected (`no_primary_manifest`).
@@ -41,9 +43,9 @@ Machine-readable recognition lives in `policy/engineering-lane.json`.
 Catalog/list commands:
 
 ```bash
-uv tool -n run --from ~/ai-society/core/engineering-core engineering-core catalog --pretty
-uv tool -n run --from ~/ai-society/core/engineering-core engineering-core list-disciplines
-uv tool -n run --from ~/ai-society/core/engineering-core engineering-core list-templates
+uv tool -n run --from 'git+https://github.com/tryingET/core_engineering-core.git@3fc8387274dddccbae3d7fab80954ad483c9b681' engineering-core catalog --pretty
+uv tool -n run --from 'git+https://github.com/tryingET/core_engineering-core.git@3fc8387274dddccbae3d7fab80954ad483c9b681' engineering-core list-disciplines
+uv tool -n run --from 'git+https://github.com/tryingET/core_engineering-core.git@3fc8387274dddccbae3d7fab80954ad483c9b681' engineering-core list-templates
 ```
 
 ## Repo-local emphasis
