@@ -15,7 +15,7 @@ This file records the repo-local selected subset for typREPL, a Typst/REPL snipp
 
 Machine-readable recognition lives in `policy/engineering-lane.json`.
 
-Release pin: `v0.12.0` (`3fc8387274dddccbae3d7fab80954ad483c9b681`).
+Release pin: `v0.12.2` (`27ff32a529b6da6b27051e97fdb1d95a0a9be4ae`).
 
 ## Selected lane status
 
@@ -43,9 +43,9 @@ Release pin: `v0.12.0` (`3fc8387274dddccbae3d7fab80954ad483c9b681`).
 Catalog/list commands:
 
 ```bash
-uv tool -n run --from 'git+https://github.com/tryingET/core_engineering-core.git@3fc8387274dddccbae3d7fab80954ad483c9b681' engineering-core catalog --pretty
-uv tool -n run --from 'git+https://github.com/tryingET/core_engineering-core.git@3fc8387274dddccbae3d7fab80954ad483c9b681' engineering-core list-disciplines
-uv tool -n run --from 'git+https://github.com/tryingET/core_engineering-core.git@3fc8387274dddccbae3d7fab80954ad483c9b681' engineering-core list-templates
+uv tool -n run --from 'git+https://github.com/tryingET/core_engineering-core.git@27ff32a529b6da6b27051e97fdb1d95a0a9be4ae' engineering-core catalog --pretty
+uv tool -n run --from 'git+https://github.com/tryingET/core_engineering-core.git@27ff32a529b6da6b27051e97fdb1d95a0a9be4ae' engineering-core list-disciplines
+uv tool -n run --from 'git+https://github.com/tryingET/core_engineering-core.git@27ff32a529b6da6b27051e97fdb1d95a0a9be4ae' engineering-core list-templates
 ```
 
 ## Repo-local emphasis
